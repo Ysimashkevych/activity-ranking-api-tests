@@ -1,7 +1,7 @@
 const common = {
   requireModule: ['tsx/cjs'],
   require: ['features/support/**/*.ts', 'features/step_definitions/**/*.ts'],
-  format: ['progress-bar', 'html:reports/cucumber-report.html', 'json:reports/cucumber-report.json'],
+  format: ['progress', 'html:reports/cucumber-report.html', 'json:reports/cucumber-report.json'],
   formatOptions: { snippetInterface: 'async-await' },
 };
 

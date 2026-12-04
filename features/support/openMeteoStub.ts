@@ -213,7 +213,10 @@ export class OpenMeteoStub {
     if (fault?.kind === 'shortForecast') days = fault.days;
 
     const configured = (place && this.forecasts.get(place.id)) ?? [];
-    const week = Array.from({ length: days }, (_, i) => configured[i] ?? configured.at(-1) ?? this.defaultDay);
+    const week = Array.from(
+      { length: days },
+      (_, i) => configured[i] ?? configured.at(-1) ?? this.defaultDay,
+    );
     const dates = consecutiveDates(todayIn(timezone), days);
     this.lastForecastDates = dates;
 

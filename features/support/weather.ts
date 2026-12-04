@@ -49,7 +49,8 @@ export function weatherCodeFor(description: string): number {
 export function dayFromRow(row: Record<string, string>): DayWeather {
   const num = (key: string) => {
     const value = Number(row[key]);
-    if (row[key] === undefined || Number.isNaN(value)) throw new Error(`Column "${key}" missing or not a number`);
+    if (row[key] === undefined || Number.isNaN(value))
+      throw new Error(`Column "${key}" missing or not a number`);
     return value;
   };
   return {
