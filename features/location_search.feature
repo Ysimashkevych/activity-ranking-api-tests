@@ -9,12 +9,12 @@ Feature: Location search
 
   Background:
     Given the geocoding provider knows about these places:
-      | id      | name        | admin1          | country        | country_code | latitude | longitude | timezone            | population |
-      | 2643743 | London      | England         | United Kingdom | GB           | 51.50853 | -0.12574  | Europe/London       | 8961989    |
-      | 6058560 | London      | Ontario         | Canada         | CA           | 42.98339 | -81.23304 | America/Toronto     | 383822     |
-      | 2643734 | Londonderry | Northern Ireland | United Kingdom | GB           | 54.9981  | -7.30934  | Europe/London       | 83652      |
-      | 2988507 | Paris       | Île-de-France   | France         | FR           | 48.85341 | 2.3488    | Europe/Paris        | 2138551    |
-      | 2660646 | Zürich      | Zurich          | Switzerland    | CH           | 47.36667 | 8.55      | Europe/Zurich       | 341730     |
+      | id      | name        | admin1           | country        | country_code | latitude | longitude | timezone        | population |
+      | 2643743 | London      | England          | United Kingdom | GB           | 51.50853 | -0.12574  | Europe/London   | 8961989    |
+      | 6058560 | London      | Ontario          | Canada         | CA           | 42.98339 | -81.23304 | America/Toronto | 383822     |
+      | 2643734 | Londonderry | Northern Ireland | United Kingdom | GB           | 54.9981  | -7.30934  | Europe/London   | 83652      |
+      | 2988507 | Paris       | Île-de-France    | France         | FR           | 48.85341 | 2.3488    | Europe/Paris    | 2138551    |
+      | 2660646 | Zürich      | Zurich           | Switzerland    | CH           | 47.36667 | 8.55      | Europe/Zurich   | 341730     |
 
   @smoke
   Scenario: Searching by a full city name returns that city
@@ -51,11 +51,11 @@ Feature: Location search
     And the location results should include "<expected>"
 
     Examples:
-      | typed      | expected               |
-      | paris      | Paris, France          |
-      | PARIS      | Paris, France          |
-      | Zürich     | Zürich, Switzerland    |
-      | Zurich     | Zürich, Switzerland    |
+      | typed  | expected            |
+      | paris  | Paris, France       |
+      | PARIS  | Paris, France       |
+      | Zürich | Zürich, Switzerland |
+      | Zurich | Zürich, Switzerland |
 
   Scenario: Leading and trailing whitespace is ignored
     When I search for locations matching "  Paris  "

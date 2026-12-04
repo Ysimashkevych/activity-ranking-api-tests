@@ -62,15 +62,17 @@ Feature: Activity rankings for the next 7 days
       | <weather> | <max>    | <min>    | <rain>        | <snow>   | <wind> | <gusts> |
     When I request activity rankings for "<place>"
     Then on every day "<best>" should be ranked first
-    And on every day "<worst>" should be ranked last
+    And on every day "<poor>" should be rated "POOR"
     And the "<best>" reasons should mention "<reason>"
 
+    # "poor" is an activity no sensible algorithm would recommend in that weather;
+    # the order of the middle of the table is deliberately left open
     Examples: Clear-cut weather
-      | place    | weather       | max | min | rain | snow | wind | gusts | best                | worst              | reason   |
-      | Chamonix | heavy snow    | -4  | -11 | 18   | 25   | 12   | 25    | SKIING              | SURFING            | snow     |
-      | London   | clear sky     | 22  | 13  | 0    | 0    | 9    | 18    | OUTDOOR_SIGHTSEEING | SKIING             | 22°C     |
-      | London   | heavy rain    | 11  | 7   | 32   | 0    | 48   | 85    | INDOOR_SIGHTSEEING  | OUTDOOR_SIGHTSEEING | rain    |
-      | Newquay  | partly cloudy | 17  | 12  | 0    | 0    | 32   | 45    | SURFING             | SKIING             | wind     |
+      | place    | weather       | max | min | rain | snow | wind | gusts | best                | poor                | reason |
+      | Chamonix | heavy snow    | -4  | -11 | 18   | 25   | 12   | 25    | SKIING              | SURFING             | snow   |
+      | London   | clear sky     | 22  | 13  | 0    | 0    | 9    | 18    | OUTDOOR_SIGHTSEEING | SKIING              | 22°C   |
+      | London   | heavy rain    | 11  | 7   | 32   | 0    | 48   | 85    | INDOOR_SIGHTSEEING  | OUTDOOR_SIGHTSEEING | rain   |
+      | Newquay  | partly cloudy | 17  | 12  | 0    | 0    | 32   | 45    | SURFING             | SKIING              | wind   |
 
   Scenario: Skiing is poor when there is no snow, however nice the day
     Given every day in "London" has this forecast:

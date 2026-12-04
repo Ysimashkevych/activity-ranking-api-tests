@@ -5,8 +5,8 @@ Feature: Open-Meteo forecast integration
 
   Background:
     Given the geocoding provider knows about these places:
-      | id      | name     | admin1               | country        | country_code | latitude | longitude | timezone      | population |
-      | 3027301 | Chamonix | Auvergne-Rhône-Alpes | France         | FR           | 45.92375 | 6.86933   | Europe/Paris  | 8906       |
+      | id      | name     | admin1               | country | country_code | latitude | longitude | timezone     | population |
+      | 3027301 | Chamonix | Auvergne-Rhône-Alpes | France  | FR           | 45.92375 | 6.86933   | Europe/Paris | 8906       |
     And the weather in "Chamonix" is mild and dry all week
 
   @smoke
