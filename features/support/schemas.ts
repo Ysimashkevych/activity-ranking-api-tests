@@ -9,6 +9,16 @@ export const SUITABILITY = ['EXCELLENT', 'GOOD', 'FAIR', 'POOR'] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 export type Suitability = (typeof SUITABILITY)[number];
 
+export const MAX_SUGGESTIONS = 5;
+
+/** score (integer 0-100) to label, lower bound inclusive */
+export function suitabilityFor(score: number): Suitability {
+  if (score >= 75) return 'EXCELLENT';
+  if (score >= 50) return 'GOOD';
+  if (score >= 25) return 'FAIR';
+  return 'POOR';
+}
+
 export interface Location {
   id: number;
   name: string;
@@ -19,6 +29,8 @@ export interface Location {
   longitude: number;
   timezone: string;
 }
+
+export const locationLabel = (l: Pick<Location, 'name' | 'country'>) => `${l.name}, ${l.country}`;
 
 export interface LocationSearchResponse {
   query: string;
@@ -40,6 +52,7 @@ export interface DayRankings {
 
 export interface ActivityRankingsResponse {
   location: Location;
+  alternatives: Location[];
   generatedAt: string;
   forecastDays: number;
   days: DayRankings[];
@@ -73,15 +86,16 @@ const locationSearch: JSONSchemaType<LocationSearchResponse> = {
   required: ['query', 'results'],
   properties: {
     query: { type: 'string' },
-    results: { type: 'array', items: location, maxItems: 10 },
+    results: { type: 'array', items: location, maxItems: MAX_SUGGESTIONS },
   },
 };
 
 const activityRankings: JSONSchemaType<ActivityRankingsResponse> = {
   type: 'object',
-  required: ['location', 'generatedAt', 'forecastDays', 'days'],
+  required: ['location', 'alternatives', 'generatedAt', 'forecastDays', 'days'],
   properties: {
     location,
+    alternatives: { type: 'array', items: location },
     generatedAt: { type: 'string', format: 'date-time' },
     forecastDays: { type: 'integer', const: 7 },
     days: {
@@ -103,7 +117,7 @@ const activityRankings: JSONSchemaType<ActivityRankingsResponse> = {
               properties: {
                 rank: { type: 'integer', minimum: 1, maximum: 4 },
                 activity: { type: 'string', enum: [...ACTIVITIES] },
-                score: { type: 'number', minimum: 0, maximum: 100 },
+                score: { type: 'integer', minimum: 0, maximum: 100 },
                 suitability: { type: 'string', enum: [...SUITABILITY] },
                 reasons: { type: 'array', minItems: 1, items: { type: 'string', minLength: 3 } },
               },
@@ -134,17 +148,16 @@ const error: JSONSchemaType<ErrorResponse> = {
 const ajv = new Ajv({ allErrors: true });
 addFormats(ajv);
 
+// keyed by the names the Gherkin uses
 const validators = {
-  locationSearch: ajv.compile(locationSearch),
-  activityRankings: ajv.compile(activityRankings),
+  'location search': ajv.compile(locationSearch),
+  'activity rankings': ajv.compile(activityRankings),
   error: ajv.compile(error),
 };
 
-export type SchemaName = keyof typeof validators;
-
 /** returns a readable list of violations, empty when the body is valid */
 export function validate(name: string, body: unknown): string[] {
-  const validator = validators[name as SchemaName];
+  const validator = validators[name as keyof typeof validators];
   if (!validator) throw new Error(`No schema called "${name}". Known: ${Object.keys(validators).join(', ')}`);
   if (validator(body)) return [];
   return (validator.errors ?? []).map((e) => `${e.instancePath || '(root)'} ${e.message}`);

@@ -22,7 +22,7 @@ export interface DayWeather {
   maxTemp: number;
   minTemp: number;
   precipitation: number; // mm
-  snowfall: number | null; // cm
+  snowfall: number; // cm
   wind: number; // km/h, daily max at 10m
   gusts: number; // km/h
 }
@@ -55,11 +55,22 @@ export function dayFromRow(row: Record<string, string>): DayWeather {
   };
   return {
     weatherCode: weatherCodeFor(row.weather ?? ''),
-    maxTemp: num('max temp'),
-    minTemp: num('min temp'),
-    precipitation: num('precipitation'),
-    snowfall: num('snowfall'),
-    wind: num('wind'),
-    gusts: num('gusts'),
+    maxTemp: num('max temp (°C)'),
+    minTemp: num('min temp (°C)'),
+    precipitation: num('precipitation (mm)'),
+    snowfall: num('snowfall (cm)'),
+    wind: num('wind (km/h)'),
+    gusts: num('gusts (km/h)'),
   };
+}
+
+/** today's date (YYYY-MM-DD) in the given IANA timezone */
+export function todayIn(timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date());
+}
+
+export function addDays(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }

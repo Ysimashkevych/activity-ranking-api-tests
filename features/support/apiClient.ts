@@ -12,7 +12,7 @@ export class SutUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SutUnavailableError';
-    // the stack trace adds nothing here and buries the message 52 times over
+    // same message for every scenario, the stack trace only adds noise
     this.stack = `${this.name}: ${message}`;
   }
 }
@@ -38,20 +38,19 @@ export async function apiGet(path: string, query: Record<string, string> = {}): 
   try {
     body = rawBody ? JSON.parse(rawBody) : undefined;
   } catch {
-    // leave body undefined; the schema / content-type steps will report it
+    // leave body undefined; world.json() reports the raw body
   }
   return { status: res.status, headers: res.headers, body, rawBody, elapsedMs };
 }
 
-// fetch() errors are notoriously unhelpful ("fetch failed"), so say what actually went wrong
 function explain(err: unknown, url: URL): Error {
   const cause = (err as { cause?: { code?: string } }).cause;
   if (cause?.code === 'ECONNREFUSED') {
     return new SutUnavailableError(
       `Activity Ranking API is not running at ${config.apiBaseUrl} (GET ${url.pathname}${url.search}).\n` +
         `This suite is written ahead of the implementation, so this is the expected red state.\n` +
-        `Start the API with GEOCODING_BASE_URL and FORECAST_BASE_URL pointing at the Open-Meteo stub, ` +
-        `or set API_BASE_URL.`,
+        `Start the API with GEOCODING_BASE_URL and FORECAST_BASE_URL set to the stub at ` +
+        `http://127.0.0.1:${config.stubPort}, or set API_BASE_URL.`,
     );
   }
   if ((err as Error).name === 'TimeoutError') {
