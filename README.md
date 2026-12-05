@@ -1,126 +1,83 @@
 # Activity Ranking API: spec-first BDD suite
 
-Acceptance tests for the Activity Ranking API, written before the API exists. A user picks a city or
-town and gets Skiing, Surfing, Outdoor sightseeing and Indoor sightseeing ranked for each of the next
-7 days, based on the Open-Meteo forecast.
+Acceptance tests for an API that doesn't exist yet. A user picks a city or town and gets Skiing,
+Surfing, Outdoor sightseeing and Indoor sightseeing ranked for each of the next 7 days, based on the
+Open-Meteo forecast.
 
-Stack: Cucumber.js 13, TypeScript, `node:assert`, Ajv for the JSON contract, Node's built-in `fetch`
-and `http` for the client and the Open-Meteo stub. No test framework beyond Cucumber; I didn't need one.
+Cucumber.js + TypeScript, `node:assert`, Ajv for the response contract, and a local stub in place of
+Open-Meteo.
 
 ```
 npm ci
-npm test            # full suite, red until the API exists
-npm run test:smoke  # @smoke only
-npm run test:dry    # checks every Gherkin step is bound to code (passes)
+npm test               # red: no API yet
+npm run test:dry       # every Gherkin step is bound to code
 npm run typecheck && npm run lint
+
+npm run reference-api  # in a second terminal, then `npm test` again: all green
+npm run mutants        # checks the suite itself, see "How I know the suite works"
 ```
 
-HTML/JSON reports go to `reports/`.
+Without an API, every scenario fails at its first request with
+`SutUnavailableError: Activity Ranking API is not running at http://localhost:3000`. Against an API
+that gets something wrong, the failure names the rule. For example, here an implementation ranks
+every day on day 1's weather:
+
+```
+Each day is ranked on its own weather
+  AssertionError: Day 2 (2026-12-06): 1. SKIING (90), 2. INDOOR_SIGHTSEEING (88), 3. SURFING (10),
+  4. OUTDOOR_SIGHTSEEING (8)
+```
+
+To run against a real implementation, start it on port 3000 (or set `API_BASE_URL`), with
+`GEOCODING_BASE_URL` and `FORECAST_BASE_URL` both set to `http://127.0.0.1:4010`. That's the stub,
+which the suite starts itself. Forecast caching has to be off in that mode, because scenarios give
+the same place different weather.
 
 ## Approach
 
-- **Behaviour first, from the user's point of view.** The feature files describe what a front end
-  needs: suggestions while typing, telling two Londons apart, a ranked list it can render as is,
-  and errors it can act on (show candidates, say "try again later").
-- **Own the dependency.** Open-Meteo is replaced by a local stub during the run. That way scenarios
-  choose the weather ("heavy snow, -4°C") and can inject failures, and I can check what the API
-  actually asked Open-Meteo for. See [Open-Meteo](#how-open-meteo-is-handled).
-- **Assert behaviour, not the algorithm.** Nobody has decided on a scoring formula yet, so the
-  weather scenarios check _which activity comes out on top_ and that the obviously bad option is
-  rated `POOR`. They don't check exact scores or the order of the middle of the table.
-- **A useful red state.** With no API running, every scenario fails at the first `When` with:
+I started from what the front end needs: suggestions while the user types, a way to tell two
+Londons apart, rankings it can render without re-sorting, and errors it can act on.
 
-  ```
-  SutUnavailableError: Activity Ranking API is not running at http://localhost:3000 (GET /api/v1/locations?query=Paris).
-  This suite is written ahead of the implementation, so this is the expected red state.
-  ```
+The weather scenarios assert which activity wins and which is clearly unsuitable, not exact scores.
+Nobody has agreed a scoring formula, and a spec that pins one gets rewritten every time it's tuned.
+The rules every response has to follow, whatever the weather, sit in one step ("the rankings should
+be well-formed"), which runs after every weather scenario.
 
-  Once an API is running, failures point at the broken part of the contract (wrong status, schema
-  violations listed per field, or the actual ranking table for the day that failed).
+Open-Meteo is replaced by a stub. Live weather can't produce "heavy snow" on demand, and it can't be
+made to fail.
 
-Before submitting, I ran the suite against a quick throwaway implementation (not in this repo) to
-make sure the steps go green when the behaviour is right and red when it isn't. That's how I found
-that "X should be ranked last" was too strict, see the commit history.
+## API contract
 
-## Layout
+JSON under `/api/v1`. Errors are always `{ "error": { "code": "UPPER_SNAKE", "message": "..." } }`.
+`features/support/schemas.ts` is the exact version of this section.
 
-```
-features/
-  location_search.feature        partial/fuzzy search, validation, result cap
-  activity_ranking.feature       response shape, ordering, weather-driven outcomes, reasons
-  input_validation.feature       choosing the place: id vs city, ambiguous/unknown names, bad input
-  forecast_integration.feature   what we send to Open-Meteo, how its failures are surfaced
-  step_definitions/              one file per area
-  support/
-    openMeteoStub.ts             the Open-Meteo stand-in (geocoding + forecast)
-    schemas.ts                   the response contract as JSON Schema + TS types
-    apiClient.ts, world.ts, hooks.ts, config.ts, weather.ts
-fixtures/open-meteo/             larger geocoding fixtures (the small ones live in the Gherkin tables)
-```
+**`GET /locations?query=Lond`** returns
+`{ query, results: [{ id, name, region, country, countryCode, latitude, longitude, timezone }] }`.
 
-Tags: `@smoke`, `@locations`, `@rankings`, `@validation`, `@open-meteo`, `@nfr`, `@live`
-(excluded by default).
+- At most 5 suggestions, in the provider's order.
+- No match is `200` with an empty list.
+- Fewer than 2 characters is `400 INVALID_QUERY`.
 
-## The API contract I tested against
-
-JSON over HTTP, versioned under `/api/v1`. All errors look like
-`{ "error": { "code": "UPPER_SNAKE", "message": "human readable" } }`.
-
-### `GET /api/v1/locations?query={text}`
-
-Type-ahead search. Case-insensitive, accent-insensitive (`zurich` finds `Zürich`), trims whitespace,
-matches on prefix, puts more populous places first, returns at most 10.
+**`GET /activity-rankings?locationId=2643743`** is what the UI sends after a pick. `?city=London` is
+for deep links and other clients. If both are sent, `locationId` wins.
 
 ```json
 {
-  "query": "Lond",
-  "results": [
-    {
-      "id": 2643743,
-      "name": "London",
-      "region": "England",
-      "country": "United Kingdom",
-      "countryCode": "GB",
-      "latitude": 51.50853,
-      "longitude": -0.12574,
-      "timezone": "Europe/London"
-    }
-  ]
-}
-```
-
-| Case                        | Response                                         |
-| --------------------------- | ------------------------------------------------ |
-| no matches                  | `200` with `results: []` (not an error for a UI) |
-| missing, blank or < 2 chars | `400 INVALID_QUERY`, Open-Meteo not called       |
-| geocoding provider failing  | `502 UPSTREAM_ERROR`                             |
-
-`id` is the Open-Meteo (GeoNames) id, so it's stable and can be passed straight to the rankings
-endpoint.
-
-### `GET /api/v1/activity-rankings?locationId={id}` or `?city={name}`
-
-`locationId` is what the UI sends after the user picks a suggestion. `city` is there for deep links
-and other clients. If both are sent, `locationId` wins.
-
-```json
-{
-  "location": { "id": 2643743, "name": "London", "country": "United Kingdom", "...": "..." },
-  "generatedAt": "2026-12-04T09:15:00Z",
+  "location": { "id": 2643743, "name": "London", "country": "United Kingdom", "timezone": "Europe/London" },
+  "alternatives": [{ "id": 6058560, "name": "London", "country": "Canada" }],
+  "generatedAt": "2026-12-05T09:15:00Z",
   "forecastDays": 7,
   "days": [
     {
-      "date": "2026-12-04",
+      "date": "2026-12-05",
       "rankings": [
         {
           "rank": 1,
-          "activity": "OUTDOOR_SIGHTSEEING",
-          "score": 82,
+          "activity": "INDOOR_SIGHTSEEING",
+          "score": 81,
           "suitability": "EXCELLENT",
-          "reasons": ["Clear skies and 22°C", "Light wind"]
+          "reasons": ["Heavy rain, 32mm"]
         },
-        { "rank": 2, "activity": "INDOOR_SIGHTSEEING", "...": "..." },
-        { "rank": 3, "activity": "SURFING", "...": "..." },
         {
           "rank": 4,
           "activity": "SKIING",
@@ -134,101 +91,125 @@ and other clients. If both are sent, `locationId` wins.
 }
 ```
 
-- Exactly 7 consecutive days, starting from today **in the location's timezone**, matching the
-  dates Open-Meteo returned.
-- Each day has all four activities exactly once, ranks 1 to 4 with no ties, sorted by rank, so the
-  UI can render the array as is.
-- `score` is 0 to 100. `suitability` is a band derived from it: `EXCELLENT` 75+, `GOOD` 50-74, `FAIR`
-  25-49, `POOR` 0-24. A front end can show the label without knowing the scale.
-- `reasons` has at least one plain-English string that quotes real figures ("22°C", "25cm of
-  snow"), with no raw WMO codes or Open-Meteo field names.
+(Location objects are trimmed here.)
 
-| Case                                               | Response                                                              |
-| -------------------------------------------------- | --------------------------------------------------------------------- |
-| neither param                                      | `400 MISSING_LOCATION`                                                |
-| `city` < 2 chars, > 200 chars, or markup           | `400 INVALID_CITY`                                                    |
-| `locationId` not a positive integer                | `400 INVALID_LOCATION_ID`                                             |
-| unknown city / id                                  | `404 LOCATION_NOT_FOUND`                                              |
-| `city` matches more than one place (incl. partial) | `409 AMBIGUOUS_LOCATION` with `error.candidates[]` (location objects) |
-| Open-Meteo error, bad JSON, fewer than 7 days      | `502 UPSTREAM_ERROR`                                                  |
-| Open-Meteo slower than 10s                         | `504 UPSTREAM_TIMEOUT`                                                |
+Rules for every response:
 
-The 409 is the main UX decision here. Showing London, Ontario's weather to someone in London, UK is
-worse than asking them which one they mean, so a city name that isn't unique is never guessed.
+- 7 days, starting today in the location's timezone.
+- All four activities each day, ranked 1 to 4 by score.
+- `score` is an integer from 0 to 100. `suitability` comes from the score: `EXCELLENT` 75+, `GOOD`
+  50+, `FAIR` 25+, `POOR` below.
+- Reasons are plain language, with no `null` and no raw field names.
+- The winner's reason quotes the figure that decided it ("25cm", "22°C").
 
-### Ranking rules assumed by the scenarios
+How `city` is resolved:
 
-These are deliberately coarse:
+- If places have that exact name, ignoring case and accents, the most prominent one is used and the
+  rest come back as `alternatives`.
+- If there are only partial matches, the response is `409 AMBIGUOUS_LOCATION` with
+  `error.candidates`.
+- If nothing matches, the response is `404 LOCATION_NOT_FOUND`.
 
-| Weather                            | Ranked first        | Must be `POOR`               |
-| ---------------------------------- | ------------------- | ---------------------------- |
-| heavy snow, sub-zero               | Skiing              | Surfing                      |
-| clear sky, ~22°C, light wind       | Outdoor sightseeing | Skiing                       |
-| heavy rain, strong gusts           | Indoor sightseeing  | Outdoor sightseeing          |
-| dry, 17°C, 30+ km/h wind (coastal) | Surfing             | Skiing                       |
-| thunderstorm                       | Indoor sightseeing  | Surfing, Outdoor sightseeing |
-| any day with no snow               | -                   | Skiing                       |
+I first had "any non-unique name is a 409". Live Open-Meteo returns several places for "Paris" (Paris,
+Texas among them), so that rule would have broken `?city=Paris` in production.
 
-Plus: each day is ranked on its own weather, so a mixed week gives a different winner per day.
+Other errors:
 
-## How Open-Meteo is handled
+- `400`: `MISSING_LOCATION`, `INVALID_CITY` or `INVALID_LOCATION_ID`.
+- `502 UPSTREAM_ERROR`: any Open-Meteo failure, including a malformed body or a short forecast. These
+  are never passed through as the client's fault, and never leak provider detail.
+- `504 UPSTREAM_TIMEOUT`: Open-Meteo is slower than 10 seconds.
 
-The API is assumed to take its upstream URLs from config (`GEOCODING_BASE_URL`,
-`FORECAST_BASE_URL`). For this suite they point at `http://127.0.0.1:4010`, which is a small
-`node:http` server started in `BeforeAll` and reset before every scenario.
+## Open-Meteo
 
-The stub mirrors the real endpoints and response shapes: `/v1/search`, `/v1/get`, `/v1/forecast`.
-That includes details an implementation might trip over. When nothing matches, there is no `results`
-key at all. Missing values come back as `null`. An unknown `daily` variable gets a `400`. Dates are
-generated relative to "today" in the requested timezone, the same way the real API does it.
+The stub (`features/support/openMeteoStub.ts`) serves `/v1/search`, `/v1/get` and `/v1/forecast`.
+It's started once per run and reset before each scenario.
 
-So scenarios can:
+It copies the live API's quirks, which I checked against the real thing:
 
-- set the weather per place, either one row for the whole week or a row per day, straight from a
-  Gherkin table
-- inject faults: HTTP 4xx/5xx, a 15s delay, truncated JSON, only 5 days, a `null` value on a given day
-- assert on the outgoing request: coordinates, `forecast_days=7`, the timezone, the daily variables
-  needed for ranking, and that units aren't switched away from metric
+- no `results` key when nothing matches
+- `400 "Location ID not found."` for an unknown id
+- `null` for missing values
 
-Why not hit the real Open-Meteo? Live weather can't be controlled, so "heavy snow → skiing first"
-couldn't be tested, failure handling couldn't be exercised, and runs would be flaky and
-rate-limited. There's one `@live` smoke scenario (`npm run test:live`) for when the API is
-pointed at the real service (`SUT_USES_REAL_OPEN_METEO=true`). It's skipped otherwise.
+It refuses parameters it doesn't model, such as units, so an API can't pass here and then get
+Fahrenheit from production.
 
-Why a hand-rolled stub and not WireMock/Mockttp/nock? nock only works in-process, and this API will
-run as a separate process. WireMock means Docker or Java. Mockttp would have been fine, but the
-stub is under 300 lines, has no dependencies, and generating responses from a weather row was
-easier to express in code than as a pile of mapping files.
+Scenarios set the weather from Gherkin tables, inject failures (error status, delay, truncated JSON,
+too few days, a `null` value), and assert on what the API asked for.
 
-## Configuration
+I chose this over WireMock or nock. nock only works in-process, and the API will be its own process.
+WireMock would mean Docker or Java for one stub.
 
-| Variable                   | Default                 | Purpose                                      |
-| -------------------------- | ----------------------- | -------------------------------------------- |
-| `API_BASE_URL`             | `http://localhost:3000` | where the API under test runs                |
-| `OPEN_METEO_STUB_PORT`     | `4010`                  | port for the stub                            |
-| `REQUEST_TIMEOUT_MS`       | `20000`                 | client-side timeout (> the API's 10s)        |
-| `SUT_USES_REAL_OPEN_METEO` | unset                   | set to `true` to enable the `@live` scenario |
+A `@live` scenario (`npm run test:live`, with `SUT_USES_REAL_OPEN_METEO=true`) runs Paris end to end
+against the real service. That partly covers drift between the stub and the real API.
 
-## Trade-offs and omissions
+## Assumptions I'd take to the product owner
 
-- **Surfing without wave data.** The forecast API has no swell. I used wind speed as a stand-in so the
-  scenarios stay within the ticket's "uses Open-Meteo forecast" scope. The obvious next step is the
-  Open-Meteo Marine API (wave height and period) plus a "this place isn't near the coast" rule.
-  Right now a landlocked town can rank surfing highly on a windy day. Same idea for skiing: no
-  elevation or snow-depth check, only snowfall and temperature.
-- **No exact scores**, on purpose (see Approach). Once the product team agrees thresholds, a small
-  table-driven `@scoring` feature could pin them down.
-- **Contract lives in the tests.** `support/schemas.ts` is the single source of truth here. On a real
-  team I'd write it as an OpenAPI spec, generate types/validators from it, and add provider-side
-  contract tests (e.g. Pact) for the front end.
-- **Not covered:** auth, rate limiting, caching (forecasts change hourly, so a short cache with
-  `Cache-Control` makes sense), localisation of reasons, units preference (°F/mph), CORS, and
-  performance beyond one `@nfr` "under 2 seconds" check. A k6 run would be the right tool for
-  load.
-- **Stub drift.** The stub copies Open-Meteo's shapes as of when I wrote it. The `@live` smoke
-  scenario, run on a schedule, is what catches drift. A recorded-response check against the real
-  API would be better.
-- **Single process, serial run.** The stub is shared, so scenarios can't run in parallel as they
-  stand. Making the stub per-worker (port per worker) would allow `--parallel`.
-- **The timeout scenario takes about 10s** by design (waits for the API's own upstream timeout). It's
-  the slowest test by far. If that hurts, the API could make the upstream timeout configurable.
+- **Surfing** is judged on wind, because the forecast API has no wave data. A landlocked town can
+  rank surfing well on a windy day. The fix is the Marine API plus a coast check.
+- **Skiing** is judged on snowfall. Temperature, thaw, snow depth and elevation aren't tested.
+- **A single partial match** (`?city=Chamon`) still returns 409 rather than guessing. That's
+  arguable, and it's a product call.
+- **My numbers:** the score bands, the 5-suggestion cap and the 10-second timeout are mine. The
+  2-character minimum blocks a few real places ("Å", Norway).
+
+## What I tested and what I left alone
+
+I went after the ways a plausible implementation goes wrong while looking fine in a demo:
+
+- the wrong place
+- days cut at UTC midnight
+- reasons that don't match the numbers
+- `null` leaking into text
+- provider errors blamed on the client, or exposed to it
+- a hung request
+
+Search matching, accent folding and ordering belong to Open-Meteo, so I only test that we pass them
+through. Out of scope: exact scores, the middle of each day's ranking, auth, caching, rate limits,
+localisation and load (k6, not Cucumber).
+
+## How I know the suite works
+
+A red suite proves nothing on its own. `tools/reference-api` is a deliberately minimal
+implementation of the contract. It isn't the product, and its scoring is a placeholder. CI runs the
+suite against it, and it has to pass.
+
+`npm run mutants` then switches on one known bug at a time (21 of them) and fails if any bug gets
+through. Each one is caught by the scenario written for it. Examples:
+
+- suggestions re-sorted by name
+- an outage reported as "not found"
+- dates in the wrong timezone
+- Fahrenheit sent to the provider
+- provider URLs leaking into errors
+- a missing value printed as "nullcm"
+
+The bugs are mine, which is the obvious weakness: I won't think of the bugs I don't think of. That's
+why the last two review rounds below were adversarial.
+
+Two known gaps I accepted:
+
+- Only the winner's reasons are checked for figures.
+- Skiing's temperature rule is untested.
+
+## Where I used AI
+
+I used Claude throughout: drafting step definitions and the stub, and reviewing. I reviewed its
+output like a pull request, then ran three rounds of independent review against the repo. The
+second and third reviews also had to break the suite with their own bugs. What changed as a result:
+
+- "X should be ranked last" became "X should be rated POOR". The worst activity in heavy snow is a
+  matter of opinion, so the old check was testing an algorithm, not behaviour.
+- Reason checks looked for keywords, and "snow" matched "No snow expected". They now check figures.
+- Search scenarios that were only exercising the stub's own matching were cut. The suite went from
+  52 scenarios to 38, with more coverage than before.
+- The ambiguity rule was redesigned after a check against the live API.
+- The reviewers' own bugs found ten gaps, and a geocoding outage that the reference API itself
+  reported as "not found". Each now has a check and a row in `npm run mutants`.
+
+## With more time
+
+- An OpenAPI spec that both the API and these tests generate from, plus Pact for the front end.
+- A stub per worker, so the suite can run with `--parallel`.
+- The `@live` scenario on a nightly schedule.
+- `npm run mutants` in CI when feature files change.
