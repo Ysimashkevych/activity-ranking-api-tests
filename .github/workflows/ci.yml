@@ -20,12 +20,11 @@ jobs:
       # every step in every feature is bound to code
       - run: npm run test:dry
 
-  spec:
-    # No API exists yet, so this is expected to fail. It runs anyway so the
-    # report shows the current red state, and it can become a required check
-    # once the service is started here (e.g. as a service container).
+  suite-vs-reference:
+    # The product API doesn't exist yet, so the suite runs against tools/reference-api.
+    # Green here means the suite passes against a correct implementation; `npm run mutants`
+    # is the stronger check that it also fails against broken ones.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,6 +32,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run reference-api &
+      - run: curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:3000/
       - run: npm test
       - uses: actions/upload-artifact@v4
         if: always()

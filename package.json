@@ -14,7 +14,9 @@
     "test:live": "cucumber-js --profile live",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "reference-api": "tsx tools/reference-api/server.ts",
+    "mutants": "tsx tools/reference-api/mutants.ts"
   },
   "devDependencies": {
     "@cucumber/cucumber": "^13.3.0",
