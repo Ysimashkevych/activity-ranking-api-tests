@@ -192,20 +192,56 @@ Two known gaps I accepted:
 - Only the winner's reasons are checked for figures.
 - Skiing's temperature rule is untested.
 
-## Where I used AI
+## How this was built, and the role AI played
 
-I used Claude throughout: drafting step definitions and the stub, and reviewing. I reviewed its
-output like a pull request, then ran three rounds of independent review against the repo. The
-second and third reviews also had to break the suite with their own bugs. What changed as a result:
+The brief asks candidates to use AI, and this role is about judging AI output, so here is exactly
+how this was made.
+
+**Who wrote what.** Most of this repository was written by Claude Code, an AI coding agent, working
+from the brief and my instructions:
+
+- the feature files
+- the step definitions
+- the Open-Meteo stub
+- the reference API and mutation runner
+- this README
+
+The commits are under my name, but the agent made most of them. Where this README says "I checked"
+or "I chose", the agent usually did the checking or proposed the choice, and I accepted it.
+
+**My part.** I set the goal and the constraints. I pointed the reviews at what the role cares about:
+code to production standards, assertions that actually fail, Gherkin kept short, and scope chosen by
+risk. The agent applied the review findings, and I signed off on the result.
+
+**How the output was checked.** I didn't take the agent's word that the suite works:
+
+- Three rounds of review by separate AI agents, each starting fresh with only the brief and the
+  hiring criteria.
+- In rounds 2 and 3, the reviewers wrote their own bugs into the reference API to try to get them
+  past the suite.
+- CI runs the suite against the reference API.
+- `npm run mutants` checks that every known bug is caught.
+
+The evidence is the CI run and the mutation results, not anyone's say-so, mine included.
+
+**What the reviews changed:**
 
 - "X should be ranked last" became "X should be rated POOR". The worst activity in heavy snow is a
   matter of opinion, so the old check was testing an algorithm, not behaviour.
 - Reason checks looked for keywords, and "snow" matched "No snow expected". They now check figures.
 - Search scenarios that were only exercising the stub's own matching were cut. The suite went from
   52 scenarios to 38, with more coverage than before.
-- The ambiguity rule was redesigned after a check against the live API.
-- The reviewers' own bugs found ten gaps, and a geocoding outage that the reference API itself
-  reported as "not found". Each now has a check and a row in `npm run mutants`.
+- The first city-name rule turned out, against the live API, to break `?city=Paris`, so it was
+  redesigned.
+- The reviewers' own bugs found ten gaps in the suite, and found a bug in the reference API itself:
+  a geocoding outage reported as "not found". Each now has a check and a row in `npm run mutants`.
+- The first version of this README claimed the commit history showed a check had been done. It
+  didn't, and a reviewer caught it. That claim is gone.
+
+**What I'd watch for.** Agents are good at volume and bad at knowing what matters. Left alone, this
+one wrote 52 scenarios when 38 cover more. It also wrote assertions that passed against the stub
+rather than the API, and made one claim the history didn't support. Each of those was caught by
+review, not by the agent itself.
 
 ## With more time
 
