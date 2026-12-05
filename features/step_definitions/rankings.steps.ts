@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import { DataTable, Given, Then, When } from '@cucumber/cucumber';
 import { apiGet } from '../support/apiClient';
-import { Activity, ActivityRankingsResponse, DayRankings, ErrorResponse, Ranking } from '../support/schemas';
-import { dayFromRow, MILD_DRY_DAY } from '../support/weather';
+import {
+  Activity,
+  ACTIVITIES,
+  ActivityRankingsResponse,
+  DayRankings,
+  ErrorResponse,
+  locationLabel,
+  Ranking,
+  suitabilityFor,
+  validate,
+} from '../support/schemas';
+import { assertMatchesTable } from '../support/tableMatch';
+import { addDays, dayFromRow, todayIn } from '../support/weather';
 import { ApiWorld } from '../support/world';
 
 const RANKINGS_PATH = '/api/v1/activity-rankings';
@@ -15,7 +26,7 @@ function rankingsOf(world: ApiWorld): DayRankings[] {
   return days;
 }
 
-function entryFor(day: DayRankings, activity: string): Ranking {
+function entryFor(day: DayRankings, activity: Activity): Ranking {
   const entry = day.rankings.find((r) => r.activity === activity);
   assert.ok(entry, `${day.date}: ${activity} missing from rankings`);
   return entry;
@@ -24,19 +35,11 @@ function entryFor(day: DayRankings, activity: string): Ranking {
 const summary = (day: DayRankings) =>
   day.rankings.map((r) => `${r.rank}. ${r.activity} (${r.score})`).join(', ');
 
-// --- weather set-up -------------------------------------------------------
-
-Given('the weather in {string} is mild and dry all week', function (this: ApiWorld, place: string) {
-  this.openMeteo.setForecast(this.openMeteo.findPlace(place).id, [MILD_DRY_DAY]);
-});
-
-Given('the weather everywhere is mild and dry all week', function (this: ApiWorld) {
-  this.openMeteo.setDefaultWeather(MILD_DRY_DAY);
-});
+// --- weather ------------------------------------------------------------------
 
 Given('every day in {string} has this forecast:', function (this: ApiWorld, place: string, table: DataTable) {
   const [row] = table.hashes();
-  this.openMeteo.setForecast(this.openMeteo.findPlace(place).id, Array(7).fill(dayFromRow(row!)));
+  this.openMeteo.setForecast(this.openMeteo.findPlace(place).id, [dayFromRow(row!)]);
 });
 
 Given('the forecast for {string} is:', function (this: ApiWorld, place: string, table: DataTable) {
@@ -45,13 +48,15 @@ Given('the forecast for {string} is:', function (this: ApiWorld, place: string, 
   this.openMeteo.setForecast(this.openMeteo.findPlace(place).id, rows.map(dayFromRow));
 });
 
-// --- requests ---------------------------------------------------------------
+// --- requests -----------------------------------------------------------------
 
-When('I request activity rankings for location {int}', async function (this: ApiWorld, id: number) {
+// sends the location id, the way the UI does after the user picks a suggestion
+When('I pick {string} and request its rankings', async function (this: ApiWorld, place: string) {
+  const { id } = this.openMeteo.findPlace(place);
   this.response = await apiGet(RANKINGS_PATH, { locationId: String(id) });
 });
 
-When('I request activity rankings for {string}', async function (this: ApiWorld, city: string) {
+When('I request the rankings by city name {string}', async function (this: ApiWorld, city: string) {
   this.response = await apiGet(RANKINGS_PATH, { city });
 });
 
@@ -63,112 +68,70 @@ When('I request activity rankings with no parameters', async function (this: Api
   this.response = await apiGet(RANKINGS_PATH);
 });
 
-When(
-  'I request activity rankings for a city name {int} characters long',
-  async function (this: ApiWorld, length: number) {
-    this.response = await apiGet(RANKINGS_PATH, { city: 'Llanfair'.repeat(30).slice(0, length) });
-  },
-);
+// --- the response as a whole ----------------------------------------------------
 
-// --- response shape ---------------------------------------------------------
-
-Then(
-  'the rankings should cover {int} consecutive days starting from the first forecast day',
-  function (this: ApiWorld, count: number) {
-    const dates = rankingsOf(this).map((d) => d.date);
-    const served = this.openMeteo.lastForecastDates;
-    assert.ok(served.length > 0, 'The forecast provider was never called');
-    assert.equal(dates.length, count);
-    assert.deepEqual(dates, served.slice(0, count), 'Ranking dates should line up with the forecast dates');
-  },
-);
-
-Then('every day should rank exactly these activities:', function (this: ApiWorld, table: DataTable) {
-  const expected = table
-    .raw()
-    .map(([a]) => a)
-    .sort();
-  for (const day of rankingsOf(this)) {
-    const actual = day.rankings.map((r) => r.activity).sort();
-    assert.deepEqual(actual, expected, `${day.date} has the wrong set of activities`);
-  }
-});
-
-Then('the ranked location should be {string}', function (this: ApiWorld, expected: string) {
+Then('the rankings should be for {string}', function (this: ApiWorld, expected: string) {
+  rankingsOf(this);
   const { location } = this.json<ActivityRankingsResponse>();
-  assert.equal(`${location?.name}, ${location?.country}`, expected);
+  assert.equal(locationLabel(location), expected);
+  const known = this.openMeteo.placeWithId(location.id);
+  if (known)
+    assert.equal(location.timezone, known.timezone, 'Timezone should come from the geocoding result');
 });
 
-Then('the ranked location timezone should be {string}', function (this: ApiWorld, tz: string) {
-  assert.equal(this.json<ActivityRankingsResponse>().location?.timezone, tz);
-});
+// Rules every rankings response must satisfy, whatever the weather. Past the schema and
+// date checks it collects every problem, so one run shows the whole picture.
+Then('the rankings should be well-formed', function (this: ApiWorld) {
+  rankingsOf(this);
+  const body = this.json<ActivityRankingsResponse>();
+  const schemaProblems = validate('activity rankings', body);
+  if (schemaProblems.length) assert.fail(`Schema violations:\n  ${schemaProblems.join('\n  ')}`);
+  const problems: string[] = [];
 
-Then('on every day the ranks should run 1 to 4 with no gaps or ties', function (this: ApiWorld) {
-  for (const day of rankingsOf(this)) {
-    const ranks = day.rankings.map((r) => r.rank).sort();
-    assert.deepEqual(ranks, [1, 2, 3, 4], `${day.date}: ${summary(day)}`);
+  // use the place's real timezone, not the one the response claims (live runs have only the latter)
+  const timezone = this.openMeteo.placeWithId(body.location.id)?.timezone ?? body.location.timezone;
+  const today = todayIn(timezone);
+  const expectedDates = Array.from({ length: 7 }, (_, i) => addDays(today, i));
+  assert.deepEqual(
+    body.days.map((d) => d.date),
+    expectedDates,
+    `Days should be the 7 days from today in ${timezone}`,
+  );
+
+  // case-sensitive on purpose: "NaN" yes, "Nantes" no
+  const rawText = /\b(null|undefined|NaN)|\b(weather_code|\w+_2m_\w+|\w+_sum)\b|\b(wmo|WMO)\b|\[object/;
+  for (const day of body.days) {
+    const activities = day.rankings.map((r) => r.activity).sort();
+    if (String(activities) !== String([...ACTIVITIES].sort()))
+      problems.push(`${day.date}: activities ${activities}`);
+
+    if (String(day.rankings.map((r) => r.rank)) !== '1,2,3,4')
+      problems.push(`${day.date}: not in rank order`);
+
+    day.rankings.forEach((r, i) => {
+      const previous = day.rankings[i - 1];
+      if (previous && previous.score < r.score)
+        problems.push(`${day.date}: ${summary(day)} is not sorted by score`);
+      if (r.suitability !== suitabilityFor(r.score)) {
+        problems.push(`${day.date}: ${r.activity} scored ${r.score} but is labelled ${r.suitability}`);
+      }
+      const leaky = r.reasons.find((reason) => rawText.test(reason));
+      if (leaky) problems.push(`${day.date}: ${r.activity} reason not plain language: "${leaky}"`);
+    });
   }
+  assert.deepEqual(problems, [], problems.join('\n'));
 });
 
-Then('on every day the activities should be ordered by score, highest first', function (this: ApiWorld) {
-  for (const day of rankingsOf(this)) {
-    const byRank = [...day.rankings].sort((a, b) => a.rank - b.rank);
-    // the array itself should already be in rank order - that's what a UI will render
-    assert.deepEqual(day.rankings, byRank, `${day.date}: rankings not returned in rank order`);
-    for (let i = 1; i < byRank.length; i++) {
-      assert.ok(byRank[i - 1]!.score >= byRank[i]!.score, `${day.date}: ${summary(day)}`);
-    }
-  }
-});
+// --- weather-driven outcomes ------------------------------------------------------
 
-Then('every score should be between 0 and 100', function (this: ApiWorld) {
-  for (const day of rankingsOf(this)) {
-    for (const r of day.rankings) {
-      assert.ok(r.score >= 0 && r.score <= 100, `${day.date} ${r.activity} score ${r.score}`);
-    }
-  }
-});
-
-Then('every suitability label should match its score band:', function (this: ApiWorld, table: DataTable) {
-  const bands = table.hashes().map((b) => ({ label: b.label, min: Number(b.min), max: Number(b.max) }));
-  for (const day of rankingsOf(this)) {
-    for (const r of day.rankings) {
-      const band = bands.find((b) => r.score >= b.min && r.score <= b.max + 0.99);
-      assert.equal(r.suitability, band?.label, `${day.date} ${r.activity} scored ${r.score}`);
-    }
-  }
-});
-
-Then('every ranking should give at least one reason', function (this: ApiWorld) {
-  for (const day of rankingsOf(this)) {
-    for (const r of day.rankings) {
-      assert.ok(
-        Array.isArray(r.reasons) && r.reasons.some((reason) => reason.trim().length > 0),
-        `${day.date} ${r.activity} has no reasons`,
-      );
-    }
-  }
-});
-
-Then('no reason should expose raw weather codes or field names', function (this: ApiWorld) {
-  const raw = /weather_code|_2m_|_sum\b|_max\b|\bwmo\b|\bcode \d+|undefined|null|NaN|\[object/i;
-  for (const day of rankingsOf(this)) {
-    for (const r of day.rankings) {
-      for (const reason of r.reasons) assert.doesNotMatch(reason, raw, `${day.date} ${r.activity}`);
-    }
-  }
-});
-
-// --- weather-driven ordering ------------------------------------------------
-
-Then('on every day {string} should be ranked first', function (this: ApiWorld, activity: Activity) {
+Then('on every day {activity} should be ranked first', function (this: ApiWorld, activity: Activity) {
   for (const day of rankingsOf(this)) {
     assert.equal(entryFor(day, activity).rank, 1, `${day.date}: ${summary(day)}`);
   }
 });
 
 Then(
-  'on every day {string} should be rated {string}',
+  'on every day {activity} should be rated {string}',
   function (this: ApiWorld, activity: Activity, suitability: string) {
     for (const day of rankingsOf(this)) {
       const entry = entryFor(day, activity);
@@ -177,37 +140,47 @@ Then(
   },
 );
 
+// "25cm" matches "25 cm of snow" but not "125cm" or "-25cm"
+function assertQuotes(day: DayRankings, activity: Activity, figure: string): void {
+  const escaped = figure.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const pattern = new RegExp(`(?<![\\d.-])${escaped}(?!\\d)`);
+  const text = entryFor(day, activity).reasons.join(' | ');
+  const normalised = text.replace(/(\d)\s+(cm|mm|°C|km\/h)/g, '$1$2');
+  assert.match(normalised, pattern, `${day.date} ${activity} reasons don't quote ${figure}: ${text}`);
+}
+
 Then(
-  'the {string} reasons should mention {string}',
-  function (this: ApiWorld, activity: Activity, text: string) {
-    for (const day of rankingsOf(this)) {
-      const { reasons } = entryFor(day, activity);
-      const joined = reasons.join(' | ');
-      assert.ok(
-        joined.toLowerCase().includes(text.toLowerCase()),
-        `${day.date} ${activity} reasons don't mention "${text}": ${joined}`,
+  'the {activity} reasons should quote {string}',
+  function (this: ApiWorld, activity: Activity, figure: string) {
+    for (const day of rankingsOf(this)) assertQuotes(day, activity, figure);
+  },
+);
+
+Then(
+  "each day's top activity and the figure its reasons quote should be:",
+  function (this: ApiWorld, table: DataTable) {
+    const days = rankingsOf(this);
+    for (const { day, activity, figure } of table.hashes()) {
+      assert.ok(ACTIVITIES.includes(activity as Activity), `Unknown activity "${activity}" in the table`);
+      const ranked = days[Number(day) - 1];
+      assert.ok(ranked, `No rankings for day ${day}`);
+      assert.equal(
+        entryFor(ranked, activity as Activity).rank,
+        1,
+        `Day ${day} (${ranked.date}): ${summary(ranked)}`,
       );
+      assertQuotes(ranked, activity as Activity, figure!);
     }
   },
 );
 
-Then('the top ranked activity for each day should be:', function (this: ApiWorld, table: DataTable) {
-  const days = rankingsOf(this);
-  for (const { day, activity } of table.hashes()) {
-    const ranked = days[Number(day) - 1];
-    assert.ok(ranked, `No rankings for day ${day}`);
-    assert.equal(entryFor(ranked, activity!).rank, 1, `Day ${day} (${ranked.date}): ${summary(ranked)}`);
-  }
+// --- resolving a city name ------------------------------------------------------
+
+Then('the alternatives should be:', function (this: ApiWorld, table: DataTable) {
+  rankingsOf(this);
+  assertMatchesTable(this.json<ActivityRankingsResponse>().alternatives ?? [], table.hashes());
 });
 
-// --- location resolution ----------------------------------------------------
-
-Then('the candidates should include:', function (this: ApiWorld, table: DataTable) {
-  const candidates = this.json<ErrorResponse>().error?.candidates ?? [];
-  for (const row of table.hashes()) {
-    const found = candidates.some(
-      (c) => String(c.id) === row.id && c.name === row.name && c.country === row.country,
-    );
-    assert.ok(found, `Candidate ${JSON.stringify(row)} missing from ${JSON.stringify(candidates)}`);
-  }
+Then('the candidates should be:', function (this: ApiWorld, table: DataTable) {
+  assertMatchesTable(this.json<ErrorResponse>().error?.candidates ?? [], table.hashes());
 });

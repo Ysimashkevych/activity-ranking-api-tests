@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { Given, Then } from '@cucumber/cucumber';
+import { defineParameterType, Given, Then } from '@cucumber/cucumber';
 import { config } from '../support/config';
-import { ErrorResponse, validate } from '../support/schemas';
+import { ACTIVITIES, ErrorResponse, validate } from '../support/schemas';
 import { ApiWorld } from '../support/world';
+
+// lets steps say `SKIING should be ranked first`; a typo fails at step matching, not at runtime
+defineParameterType({ name: 'activity', regexp: new RegExp(ACTIVITIES.join('|')) });
 
 Then('the response status should be {int}', function (this: ApiWorld, expected: number) {
   const { status, rawBody } = this.response;
@@ -13,13 +16,9 @@ Then('the response status should be {int}', function (this: ApiWorld, expected: 
   );
 });
 
-Then('the response should match the {string} schema', function (this: ApiWorld, schema: string) {
-  const problems = validate(schema, this.json());
-  assert.deepEqual(problems, [], `Response does not match "${schema}" schema:\n  ${problems.join('\n  ')}`);
-});
-
-Then('the response content type should be JSON', function (this: ApiWorld) {
-  assert.match(this.response.headers.get('content-type') ?? '', /^application\/json/);
+Then('the response should match the location search contract', function (this: ApiWorld) {
+  const problems = validate('location search', this.json());
+  assert.deepEqual(problems, [], `Response breaks the contract:\n  ${problems.join('\n  ')}`);
 });
 
 Then('the response should arrive within {int} seconds', function (this: ApiWorld, seconds: number) {
@@ -27,19 +26,31 @@ Then('the response should arrive within {int} seconds', function (this: ApiWorld
   assert.ok(elapsedMs <= seconds * 1000, `Took ${Math.round(elapsedMs)}ms, limit is ${seconds}s`);
 });
 
+// every error has to follow the envelope, so it's checked wherever an error code is
 Then('the error code should be {string}', function (this: ApiWorld, code: string) {
   const body = this.json<ErrorResponse>();
-  assert.equal(body.error?.code, code, `Unexpected error body: ${this.response.rawBody}`);
+  const problems = validate('error', body);
+  assert.deepEqual(problems, [], `Error body breaks the contract: ${this.response.rawBody}`);
+  assert.equal(body.error.code, code, `Unexpected error body: ${this.response.rawBody}`);
 });
 
-Then('the error message should not leak provider internals', function (this: ApiWorld) {
-  const { message } = this.json<ErrorResponse>().error;
-  // stub hostname/port, Open-Meteo's own error text, stack traces
-  for (const leak of [/127\.0\.0\.1|localhost/, /:\d{4,5}\b/, /WeatherVariable/, /\n\s+at /]) {
-    assert.doesNotMatch(message, leak, `Error message exposes internals: "${message}"`);
+Then('the error response should not leak provider internals', function (this: ApiWorld) {
+  const { rawBody } = this.response;
+  const leaks = [
+    /127\.0\.0\.1|localhost|open-meteo/i,
+    /\/v1\/(forecast|search|get)/,
+    /:\d{4,5}\b/,
+    /WeatherVariable/,
+    /\n\s+at /,
+  ];
+  for (const leak of leaks) {
+    assert.doesNotMatch(rawBody, leak, `Error response exposes internals: ${rawBody}`);
   }
 });
 
 Given('the API is wired to the real Open-Meteo', function () {
-  if (!config.useRealOpenMeteo) return 'skipped';
+  assert.ok(
+    config.useRealOpenMeteo,
+    'Live scenarios need the API pointed at the real Open-Meteo and SUT_USES_REAL_OPEN_METEO=true',
+  );
 });

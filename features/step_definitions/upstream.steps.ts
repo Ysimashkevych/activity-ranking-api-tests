@@ -1,17 +1,15 @@
 import assert from 'node:assert/strict';
 import { DataTable, Given, Then } from '@cucumber/cucumber';
 import { RecordedRequest } from '../support/openMeteoStub';
+import { addDays, todayIn } from '../support/weather';
 import { ApiWorld } from '../support/world';
 
-function onlyForecastRequest(world: ApiWorld): RecordedRequest {
-  const calls = world.openMeteo.requestsTo('/v1/forecast');
-  assert.equal(calls.length, 1, `Expected one forecast request, saw ${calls.length}`);
-  return calls[0]!;
+// A retry is fine, so these checks look at the last forecast request rather than demanding exactly one.
+function lastForecastRequest(world: ApiWorld): URLSearchParams {
+  const calls: RecordedRequest[] = world.openMeteo.requestsTo('/v1/forecast');
+  assert.ok(calls.length > 0, 'The forecast provider was never called');
+  return calls.at(-1)!.params;
 }
-
-Given('the forecast provider responds with status {int}', function (this: ApiWorld, status: number) {
-  this.openMeteo.failForecast({ kind: 'status', status });
-});
 
 Given(
   'the forecast provider responds with status {int} and reason {string}',
@@ -33,7 +31,7 @@ Given('the forecast provider returns a body that is not valid JSON', function (t
 });
 
 Given('the forecast provider only returns {int} days', function (this: ApiWorld, days: number) {
-  this.openMeteo.failForecast({ kind: 'shortForecast', days });
+  this.openMeteo.truncateForecast(days);
 });
 
 Given(
@@ -43,54 +41,50 @@ Given(
   },
 );
 
-Then('the forecast provider should have been called once', function (this: ApiWorld) {
-  onlyForecastRequest(this);
-});
-
 Then('the forecast provider should not have been called', function (this: ApiWorld) {
   assert.equal(this.openMeteo.requestsTo('/v1/forecast').length, 0);
 });
 
 Then(
-  'the forecast request should be for latitude {float} and longitude {float}',
+  'the forecast should have been fetched for latitude {float} and longitude {float}',
   function (this: ApiWorld, lat: number, lon: number) {
-    const { params } = onlyForecastRequest(this);
-    // the API may round coordinates; Open-Meteo's grid is ~1-11km so 2dp is plenty
+    const params = lastForecastRequest(this);
+    // rounding is fine, Open-Meteo's grid is far coarser than 0.01°
     assert.ok(Math.abs(Number(params.get('latitude')) - lat) < 0.01, `latitude=${params.get('latitude')}`);
     assert.ok(Math.abs(Number(params.get('longitude')) - lon) < 0.01, `longitude=${params.get('longitude')}`);
   },
 );
 
-Then('the forecast request should ask for {int} days of daily data', function (this: ApiWorld, days: number) {
-  const { params } = onlyForecastRequest(this);
-  // Open-Meteo defaults to 7, but relying on a provider default is fragile so we want it explicit
-  assert.equal(params.get('forecast_days'), String(days));
-  assert.ok(params.get('daily'), 'No daily variables requested');
-});
-
-Then('the forecast request should use the timezone {string}', function (this: ApiWorld, timezone: string) {
-  const { params } = onlyForecastRequest(this);
-  // "auto" resolves to the same zone from the coordinates, so either is fine;
-  // what matters is that days aren't cut at GMT midnight
-  assert.ok(
-    [timezone, 'auto'].includes(params.get('timezone') ?? ''),
-    `timezone=${params.get('timezone')} (expected ${timezone} or auto)`,
-  );
-});
+Then(
+  'the forecast request should cover {int} days in the timezone {string}',
+  function (this: ApiWorld, days: number, timezone: string) {
+    const params = lastForecastRequest(this);
+    // "auto" resolves the same zone from the coordinates; what matters is days aren't cut at UTC midnight
+    assert.ok(
+      [timezone, 'auto'].includes(params.get('timezone') ?? ''),
+      `timezone=${params.get('timezone')}, expected ${timezone} or auto`,
+    );
+    // either forecast_days=7 or an explicit date range is fine
+    const start = params.get('start_date');
+    if (start) {
+      assert.equal(start, todayIn(timezone));
+      assert.equal(params.get('end_date'), addDays(start, days - 1));
+    } else {
+      assert.equal(
+        params.get('forecast_days'),
+        String(days),
+        'forecast_days not set; the default could change',
+      );
+    }
+  },
+);
 
 Then('the forecast request should include the daily variables:', function (this: ApiWorld, table: DataTable) {
-  const { params } = onlyForecastRequest(this);
+  const params = lastForecastRequest(this);
   const requested = (params.get('daily') ?? '').split(',');
   const missing = table
     .raw()
     .map(([v]) => v!)
     .filter((v) => !requested.includes(v));
   assert.deepEqual(missing, [], `daily=${params.get('daily')}`);
-});
-
-Then('the forecast request should not override the default metric units', function (this: ApiWorld) {
-  const { params } = onlyForecastRequest(this);
-  assert.ok([null, 'celsius'].includes(params.get('temperature_unit')), 'temperature_unit changed');
-  assert.ok([null, 'kmh'].includes(params.get('wind_speed_unit')), 'wind_speed_unit changed');
-  assert.ok([null, 'mm'].includes(params.get('precipitation_unit')), 'precipitation_unit changed');
 });
