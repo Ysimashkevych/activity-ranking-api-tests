@@ -98,19 +98,34 @@ real team I'd replace it with contract tests against the real implementation.
 
 ## Trade-offs and what I left out
 
-- Surfing is judged on wind, because the forecast API has no wave data. A landlocked town can rank
-  surfing well on a windy day. The fix is the Open-Meteo Marine API.
 - Skiing is judged on snowfall. Temperature and snow depth aren't tested.
-- A single partial match (`?city=Chamon`) still returns `409` rather than guessing. That's a product
-  call.
-- The 5-suggestion cap, the score bands and the 10-second timeout are my numbers, to agree with the
-  product owner.
 - Search matching and ordering belong to Open-Meteo, so I only check that we pass them through.
 - Out of scope: auth, caching, rate limits, localisation and load (k6, not Cucumber).
 
 With more time I'd add more unit-level tests around the weather-to-score mapping, to cover many more
 combinations than Gherkin should. I'd also add an OpenAPI spec both sides generate from, Pact with the
 front end, and the live scenario on a nightly schedule.
+
+## Open questions for the product owner
+
+I'd ask these before building. Each one says what the suite assumes for now.
+
+1. **What does "ranking" mean?** I rank the four activities for each of the 7 days. It could also
+   mean one ranking for the whole week, or the best day for each activity ("when should I ski?").
+   The per-day data serves both; the other reading would add a weekly summary to the response.
+2. **Does "the next 7 days" include today?** I assume it does, in the place's local time.
+3. **Who owns the scoring formula and the score bands?** The suite pins only clear winners and the
+   75/50/25 bands, so the formula can change without rewriting the spec.
+4. **Should surfing be realistic?** Without wave data, an inland town can rank well for surfing on a
+   windy day. The Open-Meteo Marine API plus a coast check would fix it.
+5. **What if a city name only partially matches one place?** `?city=Chamon` returns `409` rather
+   than guessing Chamonix. Safer, but less friendly.
+6. **What if a `locationId` is invalid but a `city` is also sent?** I'd return `400` rather than fall
+   back to the city, but it isn't tested yet.
+7. **What should a missing value do?** I treat it as unknown: without a snowfall figure, skiing can't
+   be rated `EXCELLENT`. Filling the gap or failing the day are the alternatives.
+8. **Are my numbers right?** The 5-suggestion cap, the 2-character minimum and the 10-second timeout
+   are mine. The 2-character minimum blocks a few real places, such as "Å" in Norway.
 
 ## How I used AI
 
