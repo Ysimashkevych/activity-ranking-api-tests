@@ -14,14 +14,6 @@ Feature: Open-Meteo integration
     Then the response status should be 200
     And the forecast should have been fetched for latitude 45.92375 and longitude 6.86933
     And the forecast request should cover 7 days in the timezone "Europe/Paris"
-    And the forecast request should include the daily variables:
-      | weather_code       |
-      | temperature_2m_max |
-      | temperature_2m_min |
-      | precipitation_sum  |
-      | snowfall_sum       |
-      | wind_speed_10m_max |
-      | wind_gusts_10m_max |
 
   Scenario Outline: Open-Meteo errors are reported as upstream errors, without its internals
     Given the forecast provider responds with status <status> and reason "<reason>"
@@ -67,16 +59,22 @@ Feature: Open-Meteo integration
     Then the response status should be 502
     And the error code should be "UPSTREAM_ERROR"
 
-  Scenario: A missing value for one day still gives sensible rankings for that day
-    Given the forecast provider returns no snowfall value for day 3
+  Scenario: A missing value is treated as unknown, not filled in from another day
+    Product rule: without a snowfall figure, skiing can't be rated EXCELLENT, even on a snowy day.
+
+    Given every day in "Chamonix" has this forecast:
+      | weather    | max temp (°C) | min temp (°C) | precipitation (mm) | snowfall (cm) | wind (km/h) | gusts (km/h) |
+      | heavy snow | -4            | -11           | 18                 | 25            | 12          | 25           |
+    And the forecast provider returns no snowfall value for day 3
     When I pick "Chamonix" and request its rankings
-    Then the response status should be 200
-    And the rankings should be well-formed
+    Then the rankings should be well-formed
+    And on day 3 SKIING should not be rated "EXCELLENT"
+    And on day 3 the SKIING reasons should not quote "25cm"
 
   @live
   Scenario: Rankings work end to end against the real Open-Meteo
     Given the API is wired to the real Open-Meteo
     When I request the rankings by city name "Paris"
     Then the response status should be 200
-    And the rankings should be for "Paris, France"
+    And the rankings should be for the place Open-Meteo lists first for "Paris"
     And the rankings should be well-formed

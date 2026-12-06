@@ -131,8 +131,9 @@ It copies the live API's quirks, which I checked against the real thing:
 - `400 "Location ID not found."` for an unknown id
 - `null` for missing values
 
-It refuses parameters it doesn't model, such as units, so an API can't pass here and then get
-Fahrenheit from production.
+It refuses non-metric units, so an API can't pass here and then get Fahrenheit from production. If
+the API asks for real Open-Meteo data the stub doesn't serve yet (hourly, current, past days, other
+daily variables), the scenario also reports a test setup gap, so it's clear the stub needs extending.
 
 Scenarios set the weather from Gherkin tables, inject failures (error status, delay, truncated JSON,
 too few days, a `null` value), and assert on what the API asked for.
@@ -174,7 +175,7 @@ A red suite proves nothing on its own. `tools/reference-api` is a deliberately m
 implementation of the contract. It isn't the product, and its scoring is a placeholder. CI runs the
 suite against it, and it has to pass.
 
-`npm run mutants` then switches on one known bug at a time (21 of them) and fails if any bug gets
+`npm run mutants` then switches on one known bug at a time (24 of them) and fails if any bug gets
 through. Each one is caught by the scenario written for it. Examples:
 
 - suggestions re-sorted by name

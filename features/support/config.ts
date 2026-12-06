@@ -12,4 +12,5 @@ export const config = {
   // must be longer than the API's own upstream timeout (assumed 10s)
   requestTimeoutMs: numberFromEnv('REQUEST_TIMEOUT_MS', 20_000),
   useRealOpenMeteo: process.env.SUT_USES_REAL_OPEN_METEO === 'true',
+  liveGeocodingUrl: 'https://geocoding-api.open-meteo.com',
 };

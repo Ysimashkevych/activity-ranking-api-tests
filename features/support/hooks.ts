@@ -1,4 +1,4 @@
-import { AfterAll, Before, BeforeAll, setDefaultTimeout } from '@cucumber/cucumber';
+import { After, AfterAll, Before, BeforeAll, setDefaultTimeout } from '@cucumber/cucumber';
 import { config } from './config';
 import { openMeteo } from './world';
 
@@ -12,6 +12,13 @@ BeforeAll(async function () {
 
 Before(function () {
   openMeteo.reset();
+});
+
+// a failure caused by the stub's limits should say so, not look like an API bug
+After(function () {
+  if (openMeteo.gapsInStub.length) {
+    throw new Error(`Test setup gap: ${[...new Set(openMeteo.gapsInStub)].join('; ')}`);
+  }
 });
 
 AfterAll(async function () {

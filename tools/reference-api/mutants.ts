@@ -20,6 +20,7 @@ const MUTATIONS = [
   'tz-utc',
   'utc-days',
   'units',
+  'units-alias',
   'pass-through-400',
   'leak-details',
   'geo-leak',
@@ -31,6 +32,8 @@ const MUTATIONS = [
   'band-off',
   'storm-raw-reason',
   'text-plain',
+  'fill-gaps',
+  'city-first',
 ];
 const REPORT = 'reports/mutants.json';
 

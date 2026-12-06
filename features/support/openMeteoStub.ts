@@ -42,8 +42,24 @@ const DAILY_VARIABLES: Record<string, { unit: string; pick: (d: DayWeather) => n
   wind_gusts_10m_max: { unit: 'km/h', pick: (d) => d.gusts },
 };
 
+// real Open-Meteo daily variables the stub doesn't serve; asking for one is a gap in the stub, not an API bug
+const REAL_BUT_UNMODELLED = [
+  'rain_sum',
+  'showers_sum',
+  'precipitation_hours',
+  'precipitation_probability_max',
+  'apparent_temperature_max',
+  'apparent_temperature_min',
+  'sunshine_duration',
+  'daylight_duration',
+  'uv_index_max',
+  'wind_direction_10m_dominant',
+];
+
 export class OpenMeteoStub {
   readonly requests: RecordedRequest[] = [];
+  /** requests the stub couldn't answer because it doesn't model them; reported after the scenario */
+  readonly gapsInStub: string[] = [];
 
   private server?: Server;
   private places: GeoPlace[] = [];
@@ -75,6 +91,7 @@ export class OpenMeteoStub {
 
   reset(): void {
     this.requests.length = 0;
+    this.gapsInStub.length = 0;
     this.places = [];
     this.forecasts.clear();
     this.faults = {};
@@ -190,16 +207,33 @@ export class OpenMeteoStub {
       return send(res, 400, { error: true, reason: 'Latitude and longitude must be numbers' });
     }
 
-    // The stub only models metric daily data. Refuse anything else rather than quietly
-    // answering in the wrong units, which the real API would honour.
-    const unmodelled = [...params.keys()].find(
-      (k) => k.endsWith('_unit') || ['past_days', 'models', 'hourly', 'current'].includes(k),
+    // Non-metric units are a real bug (the live API would honour them), so they're refused.
+    // Any *_unit, so legacy names the live API still accepts (windspeed_unit) are covered too.
+    const wrongUnit = [...params].find(
+      ([k, v]) => k.endsWith('_unit') && !['celsius', 'kmh', 'mm'].includes(v),
     );
-    if (unmodelled) {
-      return send(res, 400, { error: true, reason: `Stub does not model "${unmodelled}"` });
+    if (wrongUnit) {
+      return send(res, 400, {
+        error: true,
+        reason: `Stub only serves metric data, got ${wrongUnit.join('=')}`,
+      });
+    }
+    // Hourly/current data and past days are legitimate requests the stub just doesn't serve yet.
+    // That's a gap in the test tool, not in the API, and gets reported as one (see hooks.ts).
+    const unserved = ['hourly', 'current', 'past_days'].find((k) => params.has(k));
+    if (unserved) {
+      this.gapsInStub.push(`The API asked for "${unserved}", which the Open-Meteo stub doesn't serve yet`);
+      return send(res, 400, { error: true, reason: `Stub does not serve "${unserved}"` });
     }
 
     const variables = (params.get('daily') ?? '').split(',').filter(Boolean);
+    const unmodelled = variables.find((v) => REAL_BUT_UNMODELLED.includes(v));
+    if (unmodelled) {
+      this.gapsInStub.push(
+        `The API asked for daily "${unmodelled}", which the Open-Meteo stub doesn't model yet`,
+      );
+      return send(res, 400, { error: true, reason: `Stub does not model "${unmodelled}"` });
+    }
     const unknown = variables.find((v) => !(v in DAILY_VARIABLES));
     if (unknown) {
       return send(res, 400, {

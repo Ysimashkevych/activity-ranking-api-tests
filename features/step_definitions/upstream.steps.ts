@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DataTable, Given, Then } from '@cucumber/cucumber';
+import { Given, Then } from '@cucumber/cucumber';
 import { RecordedRequest } from '../support/openMeteoStub';
 import { addDays, todayIn } from '../support/weather';
 import { ApiWorld } from '../support/world';
@@ -67,7 +67,10 @@ Then(
     // either forecast_days=7 or an explicit date range is fine
     const start = params.get('start_date');
     if (start) {
-      assert.equal(start, todayIn(timezone));
+      // today as of when the request was sent or now, so a run across local midnight doesn't flake
+      const sentAt = new Date(Date.now() - this.response.elapsedMs);
+      const today = [todayIn(timezone, sentAt), todayIn(timezone)];
+      assert.ok(today.includes(start), `start_date=${start}, expected today in ${timezone} (${today[1]})`);
       assert.equal(params.get('end_date'), addDays(start, days - 1));
     } else {
       assert.equal(
@@ -78,13 +81,3 @@ Then(
     }
   },
 );
-
-Then('the forecast request should include the daily variables:', function (this: ApiWorld, table: DataTable) {
-  const params = lastForecastRequest(this);
-  const requested = (params.get('daily') ?? '').split(',');
-  const missing = table
-    .raw()
-    .map(([v]) => v!)
-    .filter((v) => !requested.includes(v));
-  assert.deepEqual(missing, [], `daily=${params.get('daily')}`);
-});

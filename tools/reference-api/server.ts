@@ -143,6 +143,7 @@ async function forecast(place: Place): Promise<{ dates: string[]; days: Day[] }>
     timezone: bug('utc-days') ? 'GMT' : place.timezone,
     forecast_days: '7',
     ...(bug('units') ? { wind_speed_unit: 'mph', temperature_unit: 'fahrenheit' } : {}),
+    ...(bug('units-alias') ? { windspeed_unit: 'mph' } : {}),
   });
   const { status, body } = await fetchJson(`${FORECAST}/v1/forecast?${params}`);
   if (status !== 200) {
@@ -157,7 +158,7 @@ async function forecast(place: Place): Promise<{ dates: string[]; days: Day[] }>
     code: daily.weather_code![i]!,
     maxTemp: daily.temperature_2m_max![i]!,
     rain: daily.precipitation_sum![i]!,
-    snow: daily.snowfall_sum![i] ?? null,
+    snow: daily.snowfall_sum![i] ?? (bug('fill-gaps') ? (daily.snowfall_sum![i - 1] ?? null) : null),
     wind: daily.wind_speed_10m_max![i]!,
     gusts: daily.wind_gusts_10m_max![i]!,
   }));
@@ -242,7 +243,7 @@ async function route(url: URL): Promise<[number, unknown]> {
   if (url.pathname === '/api/v1/activity-rankings') {
     const id = url.searchParams.get('locationId');
     const city = url.searchParams.get('city')?.trim();
-    if (id !== null) {
+    if (id !== null && !(bug('city-first') && city)) {
       if (!/^\d+$/.test(id))
         throw new ApiError(400, 'INVALID_LOCATION_ID', 'locationId must be a positive number');
       return [200, await rankings(await placeById(id), [])];

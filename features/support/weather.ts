@@ -64,9 +64,9 @@ export function dayFromRow(row: Record<string, string>): DayWeather {
   };
 }
 
-/** today's date (YYYY-MM-DD) in the given IANA timezone */
-export function todayIn(timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date());
+/** the date (YYYY-MM-DD) in the given IANA timezone, today by default */
+export function todayIn(timeZone: string, at = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
 }
 
 export function addDays(isoDate: string, days: number): string {

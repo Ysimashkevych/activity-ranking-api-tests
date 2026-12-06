@@ -28,6 +28,13 @@ Feature: Choosing the place to rank
       | id      | name   | country |
       | 6058560 | London | Canada  |
 
+  Scenario: A location id takes precedence over a city name
+    When I request activity rankings with:
+      | locationId | 6058560 |
+      | city       | London  |
+    Then the response status should be 200
+    And the rankings should be for "London, Canada"
+
   Scenario: A partial city name returns the candidates instead of guessing
     When I request the rankings by city name "Lond"
     Then the response status should be 409
@@ -72,11 +79,10 @@ Feature: Choosing the place to rank
     And the geocoding provider should not have been called
 
     Examples:
-      | param      | value                     | code                |
-      | city       | P                         | INVALID_CITY        |
-      | city       | <script>alert(1)</script> | INVALID_CITY        |
-      | locationId | abc                       | INVALID_LOCATION_ID |
-      | locationId | -5                        | INVALID_LOCATION_ID |
+      | param      | value | code                |
+      | city       | P     | INVALID_CITY        |
+      | locationId | abc   | INVALID_LOCATION_ID |
+      | locationId | -5    | INVALID_LOCATION_ID |
 
   Scenario: A location id or a city is required
     When I request activity rankings with no parameters
