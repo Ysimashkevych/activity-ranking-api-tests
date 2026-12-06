@@ -1,3 +1,8 @@
+import { existsSync } from 'node:fs';
+
+// optional local settings (see .env.example); variables already set in the shell win
+if (existsSync('.env')) process.loadEnvFile('.env');
+
 function numberFromEnv(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;

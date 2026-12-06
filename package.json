@@ -5,7 +5,7 @@
   "description": "Spec-first BDD suite for the Activity Ranking API",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "test": "cucumber-js",
