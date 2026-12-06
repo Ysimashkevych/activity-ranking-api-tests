@@ -34,6 +34,10 @@ const MUTATIONS = [
   'text-plain',
   'fill-gaps',
   'city-first',
+  'rank-order',
+  'three-activities',
+  'score-overflow',
+  'bad-generated-at',
 ];
 const REPORT = 'reports/mutants.json';
 

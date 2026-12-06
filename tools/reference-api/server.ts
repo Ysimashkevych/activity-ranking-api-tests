@@ -215,18 +215,17 @@ async function rankings(place: Place, alternatives: Place[]) {
   return {
     location: toLocation(place),
     alternatives: alternatives.map(toLocation),
-    generatedAt: new Date().toISOString(),
+    generatedAt: bug('bad-generated-at') ? new Date().toString() : new Date().toISOString(),
     forecastDays: 7,
     days: dates.map((date, i) => ({
       date,
       rankings: Object.entries(score(days[bug('reasons-day0') ? 0 : i]!))
-        .map(([activity, [value, reason]]) => ({
-          activity,
-          score: Math.round(value),
-          suitability: suitability(Math.round(value)),
-          reasons: [reason],
-        }))
-        .sort((a, b) => b.score - a.score)
+        .filter(([activity]) => !(bug('three-activities') && activity === 'INDOOR_SIGHTSEEING'))
+        .map(([activity, [value, reason]]) => {
+          const points = bug('score-overflow') ? Math.round(value) + 20 : Math.round(value);
+          return { activity, score: points, suitability: suitability(points), reasons: [reason] };
+        })
+        .sort((a, b) => (bug('rank-order') ? 0 : b.score - a.score))
         .map((r, rank) => ({ rank: rank + 1, ...r })),
     })),
   };
