@@ -1,252 +1,136 @@
-# Activity Ranking API: spec-first BDD suite
+# Activity Ranking API: BDD acceptance tests
 
-Acceptance tests for an API that doesn't exist yet. A user picks a city or town and gets Skiing,
-Surfing, Outdoor sightseeing and Indoor sightseeing ranked for each of the next 7 days, based on the
-Open-Meteo forecast.
+Spec-first acceptance tests for an API that doesn't exist yet. A user picks a city or town and gets
+Skiing, Surfing, Outdoor sightseeing and Indoor sightseeing ranked for each of the next 7 days, based
+on the Open-Meteo forecast.
 
-Cucumber.js + TypeScript, `node:assert`, Ajv for the response contract, and a local stub in place of
-Open-Meteo.
+Cucumber.js + TypeScript, Ajv for the response contract, and a local stub in place of Open-Meteo.
+
+## Setup
+
+1. Install Node 24 (`.nvmrc` pins it, so `nvm use` works).
+2. `npm ci`
+3. Optional: `cp .env.example .env` and change what you need. No config file is required, because
+   every setting has a default. Variables set in the shell override `.env`.
+
+| Setting                    | Default                 | What it's for                                   |
+| -------------------------- | ----------------------- | ----------------------------------------------- |
+| `API_BASE_URL`             | `http://localhost:3000` | Where the API under test runs                   |
+| `OPEN_METEO_STUB_PORT`     | `4010`                  | Port of the Open-Meteo stub the suite starts    |
+| `REQUEST_TIMEOUT_MS`       | `20000`                 | How long to wait per request; keep it above 10s |
+| `SUT_USES_REAL_OPEN_METEO` | `false`                 | Set to `true` for `npm run test:live` only      |
+
+The API under test is configured on its side, not here. Start it with `GEOCODING_BASE_URL` and
+`FORECAST_BASE_URL` both set to `http://127.0.0.1:4010` (the stub) and forecast caching off, because
+scenarios give the same place different weather.
+
+## Running the tests
 
 ```
-npm ci
-npm test               # red: no API yet
-npm run test:dry       # every Gherkin step is bound to code
+npm test                 # red: there's no API yet
+npm run test:smoke       # just the @smoke scenarios
+npm run test:dry         # every Gherkin step is bound to code
 npm run typecheck && npm run lint
-
-npm run reference-api  # in a second terminal, then `npm test` again: all green
-npm run mutants        # checks the suite itself, see "How I know the suite works"
 ```
 
-Without an API, every scenario fails at its first request with
-`SutUnavailableError: Activity Ranking API is not running at http://localhost:3000`. Against an API
-that gets something wrong, the failure names the rule. For example, here an implementation ranks
-every day on day 1's weather:
+Without an API, every scenario fails on its first request with
+`SutUnavailableError: Activity Ranking API is not running at http://localhost:3000`. That's the
+expected red state. It stays red by default on purpose: the API it specifies doesn't exist yet, and
+defaulting to the reference API below would hide that. HTML and JSON reports go to `reports/`.
+
+To see it green, start the reference API in a second terminal and run `npm test` again:
 
 ```
-Each day is ranked on its own weather
-  AssertionError: Day 2 (2026-12-06): 1. SKIING (90), 2. INDOOR_SIGHTSEEING (88), 3. SURFING (10),
-  4. OUTDOOR_SIGHTSEEING (8)
+npm run reference-api
+npm run mutants          # switches on one known bug at a time and checks each one is caught
 ```
 
-To run against a real implementation, start it on port 3000 (or set `API_BASE_URL`), with
-`GEOCODING_BASE_URL` and `FORECAST_BASE_URL` both set to `http://127.0.0.1:4010`. That's the stub,
-which the suite starts itself. Forecast caching has to be off in that mode, because scenarios give
-the same place different weather.
+To run the one live scenario against the real Open-Meteo, start the API pointed at the real
+service, then:
+
+```
+SUT_USES_REAL_OPEN_METEO=true npm run test:live
+```
 
 ## Approach
 
-I started from what the front end needs: suggestions while the user types, a way to tell two
-Londons apart, rankings it can render without re-sorting, and errors it can act on.
+The brief doesn't name a client, so I assumed a web UI and started from what it calls and where
+the integration could break. It needs suggestions
+while the user types, a way to tell two Londons apart, rankings it can show without re-sorting, and
+errors it can act on. Every scenario guards one of those. Where something is already covered
+elsewhere and a failure would show up clearly, I didn't add another scenario for it.
 
-The weather scenarios assert which activity wins and which is clearly unsuitable, not exact scores.
-Nobody has agreed a scoring formula, and a spec that pins one gets rewritten every time it's tuned.
-The rules every response has to follow, whatever the weather, sit in one step ("the rankings should
-be well-formed"), which runs after every weather scenario.
+The weather scenarios check which activity wins, which is clearly unsuitable, and that the winner's
+reason quotes the number behind it. They don't pin exact scores, because nobody has agreed a scoring
+formula yet. The rules every response must follow (7 days in the place's timezone, all four
+activities ranked by score, labels matching the score bands, plain-language reasons) live in one
+step, "the rankings should be well-formed".
 
-Open-Meteo is replaced by a stub. Live weather can't produce "heavy snow" on demand, and it can't be
-made to fail.
+**The contract.** The exact version is in `features/support/schemas.ts`.
 
-## API contract
+- `GET /api/v1/locations?query=Lond` gives up to 5 suggestions in the provider's order. Under 2
+  characters is `400`.
+- `GET /api/v1/activity-rankings?locationId=2643743` is what the UI sends after a pick. `?city=London`
+  also works, for deep links. If both are sent, `locationId` wins.
+- 7 days, 4 activities a day, each with `rank`, `score` (0 to 100), `suitability` (`EXCELLENT` 75+,
+  `GOOD` 50+, `FAIR` 25+, `POOR` below) and `reasons`.
+- A city name with exact matches (ignoring case and accents) uses the most prominent place and
+  returns the others as `alternatives`. Only partial matches is `409` with the candidates. No match
+  is `404`.
+- Errors are `{ "error": { "code", "message" } }`. Open-Meteo failures are `502`, a wait over 10
+  seconds is `504`, and no provider detail leaks through.
 
-JSON under `/api/v1`. Errors are always `{ "error": { "code": "UPPER_SNAKE", "message": "..." } }`.
-`features/support/schemas.ts` is the exact version of this section.
+**Open-Meteo.** I used a stub that emulates the service, plus one live scenario that checks the
+normal case against the real service. That won't catch drift in error responses; a nightly run would
+help. The stub copies quirks found by
+checking the live service (no `results` key when nothing matches, `null` for missing values, `400`
+for an unknown id). Scenarios use it to set any weather, inject failures (errors, timeouts, broken JSON,
+short forecasts) and check what the API asked for. It refuses non-metric units, so an API can't pass
+here and then get Fahrenheit in production.
 
-**`GET /locations?query=Lond`** returns
-`{ query, results: [{ id, name, region, country, countryCode, latitude, longitude, timezone }] }`.
+**Testing the tests.** A red suite proves nothing on its own. `tools/reference-api` is a small
+throwaway implementation of the contract, not the product. CI runs the suite against it, and
+`npm run mutants` switches on 28 known bugs one at a time (wrong timezone, leaked provider URLs,
+`null` in reasons, ranks out of score order and so on) and fails if any of them gets through. The
+last run is in [RESULTS.md](RESULTS.md). The reference API and the bugs come from the same side as
+the tests, so this shows the suite catches the bugs I thought of, not that it's complete. With a
+real team I'd replace it with contract tests against the real implementation.
 
-- At most 5 suggestions, in the provider's order.
-- No match is `200` with an empty list.
-- Fewer than 2 characters is `400 INVALID_QUERY`.
+## Trade-offs and what I left out
 
-**`GET /activity-rankings?locationId=2643743`** is what the UI sends after a pick. `?city=London` is
-for deep links and other clients. If both are sent, `locationId` wins.
+- Surfing is judged on wind, because the forecast API has no wave data. A landlocked town can rank
+  surfing well on a windy day. The fix is the Open-Meteo Marine API.
+- Skiing is judged on snowfall. Temperature and snow depth aren't tested.
+- A single partial match (`?city=Chamon`) still returns `409` rather than guessing. That's a product
+  call.
+- The 5-suggestion cap, the score bands and the 10-second timeout are my numbers, to agree with the
+  product owner.
+- Search matching and ordering belong to Open-Meteo, so I only check that we pass them through.
+- Out of scope: auth, caching, rate limits, localisation and load (k6, not Cucumber).
 
-```json
-{
-  "location": { "id": 2643743, "name": "London", "country": "United Kingdom", "timezone": "Europe/London" },
-  "alternatives": [{ "id": 6058560, "name": "London", "country": "Canada" }],
-  "generatedAt": "2026-12-05T09:15:00Z",
-  "forecastDays": 7,
-  "days": [
-    {
-      "date": "2026-12-05",
-      "rankings": [
-        {
-          "rank": 1,
-          "activity": "INDOOR_SIGHTSEEING",
-          "score": 81,
-          "suitability": "EXCELLENT",
-          "reasons": ["Heavy rain, 32mm"]
-        },
-        {
-          "rank": 4,
-          "activity": "SKIING",
-          "score": 3,
-          "suitability": "POOR",
-          "reasons": ["No snow expected"]
-        }
-      ]
-    }
-  ]
-}
-```
+With more time I'd add more unit-level tests around the weather-to-score mapping, to cover many more
+combinations than Gherkin should. I'd also add an OpenAPI spec both sides generate from, Pact with the
+front end, and the live scenario on a nightly schedule.
 
-(Location objects are trimmed here.)
+## How I used AI
 
-Rules for every response:
+I used AI pretty much everywhere, the way I expect to use it day to day. My part was deciding what
+the suite should check and judging each scenario and decision by the value it adds. Some of what I
+changed or rejected:
 
-- 7 days, starting today in the location's timezone.
-- All four activities each day, ranked 1 to 4 by score.
-- `score` is an integer from 0 to 100. `suitability` comes from the score: `EXCELLENT` 75+, `GOOD`
-  50+, `FAIR` 25+, `POOR` below.
-- Reasons are plain language, with no `null` and no raw field names.
-- The winner's reason quotes the figure that decided it ("25cm", "22°C").
-
-How `city` is resolved:
-
-- If places have that exact name, ignoring case and accents, the most prominent one is used and the
-  rest come back as `alternatives`.
-- If there are only partial matches, the response is `409 AMBIGUOUS_LOCATION` with
-  `error.candidates`.
-- If nothing matches, the response is `404 LOCATION_NOT_FOUND`.
-
-I first had "any non-unique name is a 409". Live Open-Meteo returns several places for "Paris" (Paris,
-Texas among them), so that rule would have broken `?city=Paris` in production.
-
-Other errors:
-
-- `400`: `MISSING_LOCATION`, `INVALID_CITY` or `INVALID_LOCATION_ID`.
-- `502 UPSTREAM_ERROR`: any Open-Meteo failure, including a malformed body or a short forecast. These
-  are never passed through as the client's fault, and never leak provider detail.
-- `504 UPSTREAM_TIMEOUT`: Open-Meteo is slower than 10 seconds.
-
-## Open-Meteo
-
-The stub (`features/support/openMeteoStub.ts`) serves `/v1/search`, `/v1/get` and `/v1/forecast`.
-It's started once per run and reset before each scenario.
-
-It copies the live API's quirks, which I checked against the real thing:
-
-- no `results` key when nothing matches
-- `400 "Location ID not found."` for an unknown id
-- `null` for missing values
-
-It refuses non-metric units, so an API can't pass here and then get Fahrenheit from production. If
-the API asks for real Open-Meteo data the stub doesn't serve yet (hourly, current, past days, other
-daily variables), the scenario also reports a test setup gap, so it's clear the stub needs extending.
-
-Scenarios set the weather from Gherkin tables, inject failures (error status, delay, truncated JSON,
-too few days, a `null` value), and assert on what the API asked for.
-
-I chose this over WireMock or nock. nock only works in-process, and the API will be its own process.
-WireMock would mean Docker or Java for one stub.
-
-A `@live` scenario (`npm run test:live`, with `SUT_USES_REAL_OPEN_METEO=true`) runs Paris end to end
-against the real service. That partly covers drift between the stub and the real API.
-
-## Assumptions I'd take to the product owner
-
-- **Surfing** is judged on wind, because the forecast API has no wave data. A landlocked town can
-  rank surfing well on a windy day. The fix is the Marine API plus a coast check.
-- **Skiing** is judged on snowfall. Temperature, thaw, snow depth and elevation aren't tested.
-- **A single partial match** (`?city=Chamon`) still returns 409 rather than guessing. That's
-  arguable, and it's a product call.
-- **My numbers:** the score bands, the 5-suggestion cap and the 10-second timeout are mine. The
-  2-character minimum blocks a few real places ("Å", Norway).
-
-## What I tested and what I left alone
-
-I went after the ways a plausible implementation goes wrong while looking fine in a demo:
-
-- the wrong place
-- days cut at UTC midnight
-- reasons that don't match the numbers
-- `null` leaking into text
-- provider errors blamed on the client, or exposed to it
-- a hung request
-
-Search matching, accent folding and ordering belong to Open-Meteo, so I only test that we pass them
-through. Out of scope: exact scores, the middle of each day's ranking, auth, caching, rate limits,
-localisation and load (k6, not Cucumber).
-
-## How I know the suite works
-
-A red suite proves nothing on its own. `tools/reference-api` is a deliberately minimal
-implementation of the contract. It isn't the product, and its scoring is a placeholder. CI runs the
-suite against it, and it has to pass.
-
-`npm run mutants` then switches on one known bug at a time (24 of them) and fails if any bug gets
-through. Each one is caught by the scenario written for it. Examples:
-
-- suggestions re-sorted by name
-- an outage reported as "not found"
-- dates in the wrong timezone
-- Fahrenheit sent to the provider
-- provider URLs leaking into errors
-- a missing value printed as "nullcm"
-
-The bugs are mine, which is the obvious weakness: I won't think of the bugs I don't think of. That's
-why the last two review rounds below were adversarial.
-
-Two known gaps I accepted:
-
-- Only the winner's reasons are checked for figures.
-- Skiing's temperature rule is untested.
-
-## How this was built, and the role AI played
-
-The brief asks candidates to use AI, and this role is about judging AI output, so here is exactly
-how this was made.
-
-**Who wrote what.** Most of this repository was written by Claude Code, an AI coding agent, working
-from the brief and my instructions:
-
-- the feature files
-- the step definitions
-- the Open-Meteo stub
-- the reference API and mutation runner
-- this README
-
-The commits are under my name, but the agent made most of them. Where this README says "I checked"
-or "I chose", the agent usually did the checking or proposed the choice, and I accepted it.
-
-**My part.** I set the goal and the constraints. I pointed the reviews at what the role cares about:
-code to production standards, assertions that actually fail, Gherkin kept short, and scope chosen by
-risk. The agent applied the review findings, and I signed off on the result.
-
-**How the output was checked.** I didn't take the agent's word that the suite works:
-
-- Three rounds of review by separate AI agents, each starting fresh with only the brief and the
-  hiring criteria.
-- In rounds 2 and 3, the reviewers wrote their own bugs into the reference API to try to get them
-  past the suite.
-- CI runs the suite against the reference API.
-- `npm run mutants` checks that every known bug is caught.
-
-The evidence is the CI run and the mutation results, not anyone's say-so, mine included.
-
-**What the reviews changed:**
-
-- "X should be ranked last" became "X should be rated POOR". The worst activity in heavy snow is a
-  matter of opinion, so the old check was testing an algorithm, not behaviour.
+- "X is ranked last" became "X is rated POOR". The worst activity in heavy snow is a matter of
+  opinion, so the old check was testing an algorithm, not behaviour.
 - Reason checks looked for keywords, and "snow" matched "No snow expected". They now check figures.
-- Search scenarios that were only exercising the stub's own matching were cut. The suite went from
-  52 scenarios to 38, with more coverage than before.
-- The first city-name rule turned out, against the live API, to break `?city=Paris`, so it was
-  redesigned.
-- The reviewers' own bugs found ten gaps in the suite, and found a bug in the reference API itself:
-  a geocoding outage reported as "not found". Each now has a check and a row in `npm run mutants`.
-- The first version of this README claimed the commit history showed a check had been done. It
-  didn't, and a reviewer caught it. That claim is gone.
+- The first city-name rule broke `?city=Paris` against the live API, so it was redesigned.
+- The suite went from 52 scenarios to 38. Every planted bug added afterwards is still caught.
 
-**What I'd watch for.** Agents are good at volume and bad at knowing what matters. Left alone, this
-one wrote 52 scenarios when 38 cover more. It also wrote assertions that passed against the stub
-rather than the API, and made one claim the history didn't support. Each of those was caught by
-review, not by the agent itself.
+Claude Code, an AI coding agent, drafted most of the code from the brief and my direction: the
+scenarios, the step definitions, the stub, the reference API and earlier versions of this README.
+Most commits were made by the agent.
 
-## With more time
-
-- An OpenAPI spec that both the API and these tests generate from, plus Pact for the front end.
-- A stub per worker, so the suite can run with `--parallel`.
-- The `@live` scenario on a nightly schedule.
-- `npm run mutants` in CI when feature files change.
+I didn't take the agent's word that the tests work. I set up separate AI review rounds, chose what
+each one looked for (assertions that really fail, short Gherkin, scope chosen by risk), and decided
+which findings to act on. In later rounds the reviewers tried to slip their own bugs past the suite.
+Left alone, the drafting agent wrote more scenarios than needed and some assertions that passed
+against the stub rather than the API; the review passes caught those. CI and `npm run mutants` are
+the evidence, not anyone's say-so.
