@@ -4,9 +4,10 @@ Feature: Activity rankings for the next 7 days
   I want each of the next 7 days to rank Skiing, Surfing, Outdoor sightseeing and Indoor sightseeing
   So that I can plan what to do on which day
 
-  "Well-formed" rankings means: the response matches the contract schema, there are 7 days
-  matching the forecast dates, each day has all four activities ranked 1 to 4 in score
-  order, each label matches its score band, and every reason is plain language.
+  "Well-formed" rankings means: the response matches the contract schema, the location's
+  timezone is the place's own, there are 7 days from today in that timezone, each day has all
+  four activities ranked 1 to 4 in score order, each label matches its score band, and every
+  reason is plain language.
 
   The weather scenarios check which activity wins and which is clearly unsuitable. They
   don't check exact scores or the order in the middle, so the algorithm stays open.

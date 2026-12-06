@@ -95,9 +95,6 @@ Then('the rankings should be for {string}', function (this: ApiWorld, expected: 
   rankingsOf(this);
   const { location } = this.json<ActivityRankingsResponse>();
   assert.equal(locationLabel(location), expected);
-  const known = this.openMeteo.placeWithId(location.id);
-  if (known)
-    assert.equal(location.timezone, known.timezone, 'Timezone should come from the geocoding result');
 });
 
 // Rules every rankings response must satisfy, whatever the weather. Past the schema and
@@ -110,7 +107,11 @@ Then('the rankings should be well-formed', function (this: ApiWorld) {
   const problems: string[] = [];
 
   // use the place's real timezone, not the one the response claims (live runs have only the latter)
-  const timezone = this.openMeteo.placeWithId(body.location.id)?.timezone ?? body.location.timezone;
+  const known = this.openMeteo.placeWithId(body.location.id);
+  if (known) {
+    assert.equal(body.location.timezone, known.timezone, 'Timezone should come from the geocoding result');
+  }
+  const timezone = known?.timezone ?? body.location.timezone;
   // "today" as of when the request was sent or now, so a run across local midnight doesn't flake
   const sentAt = new Date(Date.now() - this.response.elapsedMs);
   const week = (from: string) => Array.from({ length: 7 }, (_, i) => addDays(from, i));
