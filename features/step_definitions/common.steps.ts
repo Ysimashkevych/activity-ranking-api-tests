@@ -4,8 +4,14 @@ import { config } from '../support/config';
 import { ACTIVITIES, ErrorResponse, validate } from '../support/schemas';
 import { ApiWorld } from '../support/world';
 
-// lets steps say `SKIING should be ranked first`; a typo fails at step matching, not at runtime
-defineParameterType({ name: 'activity', regexp: new RegExp(ACTIVITIES.join('|')) });
+// lets steps say `SKIING should be ranked first`; a typo fails at step matching, not at runtime.
+// The regexp is written out because editor tooling (the Cucumber VS Code extension) only reads
+// literal regexps; the check below keeps it in line with ACTIVITIES.
+const ACTIVITY = /SKIING|SURFING|OUTDOOR_SIGHTSEEING|INDOOR_SIGHTSEEING/;
+if (ACTIVITY.source !== ACTIVITIES.join('|')) {
+  throw new Error(`The {activity} parameter type is out of date, expected /${ACTIVITIES.join('|')}/`);
+}
+defineParameterType({ name: 'activity', regexp: ACTIVITY });
 
 Then('the response status should be {int}', function (this: ApiWorld, expected: number) {
   const { status, rawBody } = this.response;
